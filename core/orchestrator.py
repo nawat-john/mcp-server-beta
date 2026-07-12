@@ -8,12 +8,16 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
 
 from agents import reviewer as reviewer_prompts
 from agents import specialists
 from agents import synthesizer as synthesizer_prompts
 from agents import triage as triage_prompts
-from core import approval, telemetry
+from agents import verification as verification_prompts
+from core import approval, killswitch, telemetry
 from core.agent import Agent
 from core.mcp_pool import MCPPool
 from core.models import Incident, IncidentState
@@ -28,6 +32,17 @@ MAX_REFLECTION_ROUNDS = 2
 # testing). Tighten this back down once running against a paid tier / higher
 # RPM quota.
 FANOUT_TIMEOUT_S = 90
+
+VERIFY_SETTLE_S = 120  # let the metric settle before judging whether the action helped
+
+ROLLOUT_PATH = Path(__file__).resolve().parent.parent / "config" / "action_rollout.yaml"
+
+
+def _enabled_tools() -> list[str]:
+    """Design doc roadmap section 14's staged rollout - re-read on every call
+    (not cached) so promoting a tool in config/action_rollout.yaml takes
+    effect without a restart."""
+    return (yaml.safe_load(ROLLOUT_PATH.read_text()) or {}).get("enabled_tools", [])
 
 
 class NoEvidenceError(RuntimeError):
@@ -49,19 +64,23 @@ class Orchestrator:
         self.comms = comms
         self.pool = pool
         # Sprint 3 DoD (design doc roadmap section 14): brief posted, no
-        # action proposed or approved. Flipping this off is Sprint 4's entire
-        # job - see investigate()'s branch below.
+        # action proposed or approved. Sprint 4 (mcp-ops, the approval gate,
+        # RBAC, the kill switch) is what makes flipping this to `false` safe
+        # to do - see investigate()'s branch below.
         self.shadow_mode = shadow_mode
 
     async def close(self) -> None:
         """Every MCP session the pool opened is a live streamable-http connection -
         call this when you're done with the orchestrator (see core/cli.py,
         api/main.py's shutdown handler, evals/run_eval.py) or they leak. Also
-        closes the Postgres pools core/state.py and core/telemetry.py open.
+        closes the Postgres pools core/state.py and core/telemetry.py open,
+        and the Redis connections core/approval.py and core/killswitch.py open.
         """
         await self.pool.close()
         await self.state.close()
         await telemetry.close()
+        await approval.close()
+        await killswitch.close()
 
     async def fan_out(self, incident: Incident, targets: list[str]) -> list:
         """Ask every target specialist at once - total time is the slowest one, not the sum."""
@@ -141,25 +160,60 @@ class Orchestrator:
         action = incident.proposed_actions[action_idx]
         action_agent = self.agents["action"]
 
+        # The real cross-process credential mcp_servers/ops_server.py checks -
+        # core/approval.py minted this the moment a human clicked Approve.
+        token = await approval.get_token(incident.id, action.tool)
+        call_args = {**action.args, "approval_token": token}
+
         # dry-run first, always - see config/agents.yaml and mcp_servers/ops_server.py
-        dry = await action_agent._call(action.tool, {**action.args, "dry_run": True}, incident.id)
+        dry = await action_agent._call(action.tool, {**call_args, "dry_run": True}, incident.id)
         await telemetry.action_dryrun(incident.id, action.tool, str(dry))
         await self.comms.post_incident_update(incident.id, f"dry-run: {dry}")
 
-        result = await action_agent._call(action.tool, {**action.args, "dry_run": False}, incident.id)
+        if action.tool not in _enabled_tools():
+            # Design doc roadmap section 14's staged rollout - this tool
+            # hasn't been promoted yet. The dry-run above is still useful
+            # signal; the real call is skipped and a human takes it from here.
+            await telemetry.info(incident.id, f"{action.tool} not yet promoted for real execution - handing off")
+            await self.comms.post_incident_update(
+                incident.id,
+                f"🔒 `{action.tool}` isn't promoted for real execution yet (staged rollout) - "
+                "dry-run above is accurate, but a human needs to run this one manually.",
+            )
+            incident.state = IncidentState.HANDED_OFF
+            await self.state.save(incident)
+            return
+
+        result = await action_agent._call(action.tool, {**call_args, "dry_run": False}, incident.id)
         await telemetry.action_executed(incident.id, action.tool, str(result))
         await self.comms.post_incident_update(incident.id, f"done: {result}")
 
         incident.state = IncidentState.VERIFYING
         await self.state.save(incident)
 
-        await asyncio.sleep(120)  # let the metric settle before judging it
+        await asyncio.sleep(VERIFY_SETTLE_S)  # let the metric settle before judging it
         check = await self.agents["metrics"].run(
             f"has the original symptom ({incident.summary}) improved since {action.tool} ran?",
             incident_id=incident.id,
         )
         await telemetry.verification_result(incident.id, check)
-        incident.state = IncidentState.RESOLVED
+
+        # Design doc section 6.3's state diagram: VERIFYING -metric didn't
+        # improve-> back to INVESTIGATING. Deliberately does *not* auto-retry
+        # another action - a fresh action always needs a fresh human
+        # approval, never an automatic loop (false-action-rate 0% is the one
+        # metric this project trades everything else to protect).
+        metrics_agent = self.agents["metrics"]
+        improved = await verification_prompts.judge_improved(
+            metrics_agent.client, metrics_agent.model, incident.summary, check
+        )
+        if improved:
+            incident.state = IncidentState.RESOLVED
+        else:
+            incident.state = IncidentState.INVESTIGATING
+            await self.comms.post_incident_update(
+                incident.id, f"⚠️ `{action.tool}` didn't resolve the symptom - back to investigating: {check}"
+            )
         await self.state.save(incident)
 
     async def investigate(

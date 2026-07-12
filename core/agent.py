@@ -20,7 +20,7 @@ import yaml
 from google import genai
 from google.genai import errors, types
 
-from core import telemetry
+from core import killswitch, telemetry
 from core.mcp_pool import MCPPool
 from core.state import IncidentStore
 
@@ -129,7 +129,10 @@ class Agent:
         if tool_name not in self.cfg.get("allow_tools", []):
             raise PermissionError(f"agent {self.name} may not call {tool_name}")
 
-        if self.cfg.get("requires_approval") and not _approval_is_valid(incident_id, tool_name):
+        if self.cfg.get("can_write") and await killswitch.is_readonly():
+            raise PermissionError("Sentinel is in read-only mode (kill switch) - propose only, don't act")
+
+        if self.cfg.get("requires_approval") and not await _approval_is_valid(incident_id, tool_name):
             raise PermissionError(f"{tool_name} requires human approval first")
 
         if self.cfg.get("can_write") and args.get("service"):
@@ -227,7 +230,7 @@ class Agent:
         raise RuntimeError(f"agent {self.name} exceeded {MAX_TURNS} turns without finishing")
 
 
-def _approval_is_valid(incident_id: str, tool_name: str) -> bool:
+async def _approval_is_valid(incident_id: str, tool_name: str) -> bool:
     from core import approval  # local import - approval imports Agent-adjacent modules too
 
-    return approval.is_valid(incident_id, tool_name)
+    return await approval.is_valid(incident_id, tool_name)

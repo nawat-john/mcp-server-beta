@@ -57,9 +57,17 @@ services:
     build: ./mcp_servers
     command: python ops_server.py --transport streamable-http --host 0.0.0.0 --port 8090
     environment:
+      KUBE_API_SERVER: ${KUBE_API_SERVER}
       KUBE_SA_TOKEN: ${KUBE_DEPLOY_SA_TOKEN} # scoped to deployments:patch only, never cluster-admin
+      KUBE_NAMESPACE: ${KUBE_NAMESPACE}
       REQUIRE_APPROVAL_TOKEN: "true" # refuse any call without a valid approval token
+      # needed to independently validate approval_token (core.approval) and
+      # the kill switch (core.killswitch), and to write ops_audit_log - see
+      # mcp_servers/ops_server.py's module docstring
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgres://sentinel:pass@db/sentinel
     networks: [ops_net] # only `api` can reach this - not the other MCP servers
+    depends_on: [db, redis]
 
   db:
     image: postgres:16
@@ -68,9 +76,14 @@ services:
       POSTGRES_PASSWORD: pass
       POSTGRES_DB: sentinel
     volumes: [db_data:/var/lib/postgresql/data]
+    # also on ops_net so the isolated mcp-ops can reach it (audit log) -
+    # doesn't weaken the boundary being protected, which is that no *other*
+    # MCP server can reach mcp-ops, not the reverse
+    networks: [default, ops_net]
 
   redis:
     image: redis:7 # approval tokens + kill switch (design doc section 10.4)
+    networks: [default, ops_net] # mcp-ops needs this directly - see its comment above
 
 volumes:
   db_data:

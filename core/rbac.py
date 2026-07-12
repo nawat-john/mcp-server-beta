@@ -9,9 +9,11 @@ import yaml
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "rbac.yaml"
 _ROLES = yaml.safe_load(CONFIG_PATH.read_text())["roles"]
 
-# TODO: replace with a real user -> role lookup (Slack user groups, an internal
-# directory, ...). Everyone is an "observer" (can't approve anything) until then.
-_USER_ROLES: dict[str, str] = {}
+# config/user_roles.yaml is a stand-in for a real user directory (Slack user
+# groups, an internal directory, ...) - see that file's header. Anyone not
+# listed there falls back to "observer" (can't approve anything).
+USER_ROLES_PATH = Path(__file__).resolve().parent.parent / "config" / "user_roles.yaml"
+_USER_ROLES: dict[str, str] = yaml.safe_load(USER_ROLES_PATH.read_text()) or {}
 
 
 def role_for(user_id: str) -> str:

@@ -1,0 +1,10 @@
+# Slack user_id -> role name (roles/permissions defined in config/rbac.yaml).
+# Not part of an external directory (the design doc doesn't specify one -
+# Slack user groups, an internal directory, etc. would be the real source) -
+# this is a stand-in, same pattern as config/ownership.yaml/services.yaml.
+# Anyone not listed here falls back to "observer" (can't approve anything) -
+# see core/rbac.py's role_for().
+#
+# U0TESTSENIOR is a placeholder id used for local verification only - replace
+# with real Slack user ids before relying on this for actual approvals.
+U0TESTSENIOR: senior_sre

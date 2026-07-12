@@ -1,0 +1,16 @@
+# Which mcp-ops tools are currently promoted to actually execute for real
+# once approved (design doc roadmap section 14, Sprint 4): turn tools on one
+# at a time, lowest risk first, watch two weeks with no false-action
+# incidents, then promote the next one. That "watch two weeks" step can't be
+# encoded as code - this file is the manual promotion switch a human flips
+# after that observation period.
+#
+# A tool NOT listed here still gets its dry-run (still useful signal - see
+# core/orchestrator.py's execute_action) but the real call is skipped and the
+# incident is handed off to a human instead of executed automatically.
+#
+# Promotion order per the roadmap: restart_pods (lowest risk) -> two weeks
+# clean -> scale_replicas -> two weeks clean -> rollback_deploy (highest
+# risk, since a bad rollback target can make things worse).
+enabled_tools:
+  - restart_pods
