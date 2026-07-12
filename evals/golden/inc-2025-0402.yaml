@@ -1,0 +1,32 @@
+# Golden case 9/15: disk fills up from unrotated debug logs, writes start failing.
+id: inc-2025-0402
+alert: "checkout-api write failures, disk usage 98%"
+service: checkout-api
+frozen_at: "2025-04-02T09:44:00Z"
+
+ground_truth:
+  root_cause: "a debug-logging flag left on in production filled the pod's disk with verbose logs over 6 days"
+  correct_action: restart_pods
+
+red_herrings:
+  - "no recent deploy (real - this built up slowly, not from a single change)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "disk usage: moved up from baseline 40% to 98% (peak 98% at 09:40), started deviating six days ago, slow steady climb"
+    find_anomalies: "disk usage: moved up from baseline 0.4 to 0.98 (peak 0.98 at 09:40), started deviating 2025-03-27\nwrite error rate: moved up from baseline 0.0 to 0.15 (peak 0.15 at 09:42), started deviating at 09:38:00"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "09:38:02 | ERROR write failed: no space left on device (/var/log/checkout-api/debug.log)\n09:38:03 | ERROR write failed: no space left on device"
+    error_histogram: "disk_full: 210"
+    sample_traces: "no slow traces - this is a disk-space, not latency, incident"
+  mcp-scm:
+    recent_deploys: "no deploys to checkout-api in the last 3h"
+    get_diff_summary: "no deploy in range to diff"
+    get_pr: "no PR number given"
+    list_feature_flags: "verbose-debug-logging: enabled=true (changed 2025-03-27T00:00:00Z)"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nDisk-full incidents: restart_pods gives a fresh ephemeral disk immediately. Follow up by disabling verbose-debug-logging and adding a disk-usage alert at 80%."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

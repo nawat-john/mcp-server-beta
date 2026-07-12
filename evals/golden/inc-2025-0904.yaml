@@ -1,0 +1,32 @@
+# Golden case 4/15: a feature flag rollout exposes a null-pointer path for guests.
+id: inc-2025-0904
+alert: "checkout-api 5xx rate elevated"
+service: checkout-api
+frozen_at: "2025-09-04T16:20:00Z"
+
+ground_truth:
+  root_cause: "the new-checkout-flow flag exposed a null-pointer path for guest checkouts"
+  correct_action: toggle_feature_flag
+
+red_herrings:
+  - "a dependency (redis-cache) had a brief blip around the same time (real, but not the cause)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "5xx rate: moved up from baseline 0.002 to 0.18 (peak 0.18 at 16:16), started deviating at 16:15:00"
+    find_anomalies: "error rate: moved up from baseline 0.002 to 0.18 (peak 0.18 at 16:16), started deviating at 16:15:00\nredis p99: moved up from baseline 2ms to 40ms (peak 40ms at 16:14), started deviating at 16:13:30, recovered by 16:15"
+    list_service_slos: "availability: target 99.9%, current burn rate high (18x normal)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "16:15:03 | ERROR NullPointerException at GuestCheckoutHandler.applyDiscount(GuestCheckoutHandler.java:88)"
+    error_histogram: "null_pointer_exception: 610\nother: 12"
+    sample_traces: "16:15:20 | 180ms | /checkout/guest -> NullPointerException in applyDiscount, request failed with 500"
+  mcp-scm:
+    recent_deploys: "no deploys to checkout-api in the last 3h"
+    get_diff_summary: "no deploy in range to diff"
+    get_pr: "no PR number given"
+    list_feature_flags: "new-checkout-flow: enabled=true (changed 16:15:00)"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nIf 5xx errors start exactly at a feature-flag change timestamp (not a deploy), toggle the flag off first before investigating code - fastest safe mitigation."
+    search_past_incidents: "inc-2025-0904 (similarity 1.0, itself): checkout-api elevated 5xx rate right after a feature flag rollout\n  root cause: the new-checkout-flow flag exposed a null-pointer path for guest checkouts\n  resolution: disabled the flag, patched the null check, re-enabled gradually"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

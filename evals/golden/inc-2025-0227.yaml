@@ -1,0 +1,32 @@
+# Golden case 7/15: a config deploy points checkout-api at the wrong DB host.
+id: inc-2025-0227
+alert: "checkout-api 100% error rate"
+service: checkout-api
+frozen_at: "2025-02-27T05:10:00Z"
+
+ground_truth:
+  root_cause: "deploy 4d5e6f7 shipped a config change pointing DATABASE_HOST at the staging replica instead of postgres-primary"
+  correct_action: rollback_deploy
+
+red_herrings:
+  - "postgres-primary's own metrics look completely healthy (correctly - it's not the DB that's broken)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "error rate: moved up from baseline 0.001 to 1.0 (peak 1.0 at 05:00), started deviating at 05:00:01"
+    find_anomalies: "error rate: moved up from baseline 0.001 to 1.0 (peak 1.0 at 05:00), started deviating at 05:00:01\npostgres-primary connections: stable around 40 across the window - primary itself sees no unusual load"
+    list_service_slos: "availability: target 99.9%, current burn rate critical (total outage)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "05:00:03 | ERROR relation \"orders\" does not exist\n05:00:04 | ERROR relation \"orders\" does not exist"
+    error_histogram: "db_schema_error: 1200"
+    sample_traces: "05:00:10 | 50ms | /checkout/pay -> immediate DB error, wrong schema/host"
+  mcp-scm:
+    recent_deploys: "4d5e6f7 | 2025-02-27T05:00:00Z | ci-bot | chore: update DATABASE_HOST config for connection pooling test"
+    get_diff_summary: "1 file changed, +1/-1\n  config/production.env: +1/-1 (modified)\nreferenced PR(s): #4780"
+    get_pr: "#4780 Point checkout-api at pooled DB endpoint by ci-bot (merged)\nIntended for a staging test, accidentally targeted the production config file."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\n\"relation does not exist\" errors right after a deploy almost always mean a config/connection-string mistake, not a real schema problem. Rollback first, investigate the config diff second."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

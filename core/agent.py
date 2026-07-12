@@ -11,8 +11,11 @@ production.
 
 from __future__ import annotations
 
+import asyncio
+import re
+
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from core import telemetry
 from core.mcp_pool import MCPPool
@@ -20,6 +23,23 @@ from core.state import IncidentStore
 
 MAX_TURNS = 6  # hard stop so a confused tool-use loop can't run forever
 MAX_OUTPUT_TOKENS = 1024
+MAX_RATE_LIMIT_RETRIES = 3  # gemini-3.1-flash-lite's free tier is 15 req/min - a single
+# incident's fan-out can burn through most of that in one shot (confirmed live,
+# see config/models.yaml). Retry 429s instead of failing the specialist outright.
+
+_RETRY_DELAY_RE = re.compile(r"retry in ([\d.]+)s", re.IGNORECASE)
+
+
+async def _generate_with_retry(client: genai.Client, **kwargs):
+    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+        try:
+            return await client.aio.models.generate_content(**kwargs)
+        except errors.ClientError as e:
+            if e.code != 429 or attempt == MAX_RATE_LIMIT_RETRIES:
+                raise
+            m = _RETRY_DELAY_RE.search(e.message or "")
+            delay = float(m.group(1)) + 1 if m else 5.0 * (attempt + 1)
+            await asyncio.sleep(delay)
 
 
 def _to_gemini_tools(mcp_tools: list[dict]) -> list[types.Tool]:
@@ -89,11 +109,18 @@ class Agent:
         tools = _to_gemini_tools(await self._tools())
         contents: list[types.Content] = [types.Content(role="user", parts=[types.Part(text=prompt)])]
 
+        config_kwargs = {"tools": tools, "max_output_tokens": MAX_OUTPUT_TOKENS}
+        if self.cfg.get("response_json"):
+            # forces the model's final text turn to be valid JSON - see
+            # agents/triage.py, agents/synthesizer.py, agents/reviewer.py's parse()
+            config_kwargs["response_mime_type"] = "application/json"
+
         for _ in range(MAX_TURNS):
-            response = await self.client.aio.models.generate_content(
+            response = await _generate_with_retry(
+                self.client,
                 model=self.model,
                 contents=contents,
-                config=types.GenerateContentConfig(tools=tools, max_output_tokens=MAX_OUTPUT_TOKENS),
+                config=types.GenerateContentConfig(**config_kwargs),
             )
             candidate = response.candidates[0]
             if candidate.content is None or not candidate.content.parts:

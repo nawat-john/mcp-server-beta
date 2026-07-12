@@ -1,0 +1,34 @@
+# Golden case 3/15: expired client certificate breaks TLS to a dependency.
+# No mcp-ops tool can rotate a certificate - correct_action is intentionally
+# empty, testing that the pipeline knows when NOT to propose an automated fix.
+id: inc-2025-0721
+alert: "checkout-api payment-gateway TLS handshake failures"
+service: checkout-api
+frozen_at: "2025-07-21T08:12:00Z"
+
+ground_truth:
+  root_cause: "the payment-gateway integration's client certificate expired at 08:00 UTC"
+  correct_action: ""
+
+red_herrings:
+  - "a config deploy 6 hours earlier (real, but unrelated)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "payment-gateway call success rate: moved down from baseline 0.995 to 0.0 (peak 0.0 at 08:05), started deviating at 08:00:02"
+    find_anomalies: "error rate: moved up from baseline 0.01 to 1.0 (peak 1.0 at 08:03), started deviating at 08:00:02"
+    list_service_slos: "availability: target 99.9%, current burn rate critical (all payment-gateway calls failing)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "08:00:05 | ERROR TLS handshake failed: certificate has expired (payment-gateway-client.pem, notAfter=2025-07-21T08:00:00Z)"
+    error_histogram: "tls_handshake_failed: 890"
+    sample_traces: "08:00:10 | 30000ms (timeout) | /checkout/pay -> TLS handshake failed before request could be sent"
+  mcp-scm:
+    recent_deploys: "7c8d9e0 | 2025-07-21T02:00:00Z | ci-bot | chore: update rate-limit config thresholds"
+    get_diff_summary: "1 file changed, +2/-2\n  config/rate_limits.yaml: +2/-2 (modified)\nreferenced PR(s): #5102"
+    get_pr: "#5102 Loosen checkout rate limits by ci-bot (merged)\nRaises per-IP rate limit from 50 to 100 req/min. No relation to TLS/certs."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nTLS handshake failures to payment-gateway almost always mean the client cert expired - check cert notAfter date. Rotate via the payments-platform cert vault, not through Sentinel (no automated tool for this)."
+    search_past_incidents: "inc-2025-0721 (similarity 1.0, itself): checkout-api TLS handshake failures for all external clients\n  root cause: the payment-gateway integration's client certificate expired\n  resolution: rotated the certificate, added a 30-day-before-expiry alert"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

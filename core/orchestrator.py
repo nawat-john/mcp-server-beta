@@ -20,7 +20,14 @@ from core.models import Incident, IncidentState
 from core.state import IncidentStore
 
 MAX_REFLECTION_ROUNDS = 2
-FANOUT_TIMEOUT_S = 45  # a single stuck specialist must not stall the whole incident
+# A single stuck specialist must not stall the whole incident. 90s (not the
+# design doc's target ~15s) to leave room for core/agent.py's 429 backoff
+# retries - on gemini-3.1-flash-lite's confirmed 15 req/min free tier, a
+# specialist that needs several tool-calling turns can hit the rate limit
+# more than once in one agent.run() call (observed live during Sprint 2
+# testing). Tighten this back down once running against a paid tier / higher
+# RPM quota.
+FANOUT_TIMEOUT_S = 90
 
 
 class NoEvidenceError(RuntimeError):
@@ -46,7 +53,7 @@ class Orchestrator:
 
         async def ask(name: str):
             agent = self.agents[name]
-            prompt = specialists.build_prompt(name, incident.summary)
+            prompt = specialists.build_prompt(name, incident.summary, incident.created_at.isoformat())
             try:
                 raw = await asyncio.wait_for(
                     agent.run(prompt, incident_id=incident.id), timeout=FANOUT_TIMEOUT_S
@@ -129,15 +136,23 @@ class Orchestrator:
         incident.state = IncidentState.RESOLVED
         await self.state.save(incident)
 
-    async def investigate(self, alert_summary: str, service: str, *, dry: bool = False) -> Incident:
-        """Top-level entry point used by api/main.py, core/cli.py, and evals/run_eval.py."""
+    async def investigate(
+        self, alert_summary: str, service: str, *, dry: bool = False, created_at: datetime | None = None
+    ) -> Incident:
+        """Top-level entry point used by api/main.py, core/cli.py, and evals/run_eval.py.
+
+        `created_at` defaults to now; evals/run_eval.py passes each golden
+        case's `frozen_at` instead, so specialists reason in that incident's
+        actual timeframe rather than guessing relative-time tool args off
+        today's date (see agents/specialists.py's incident_time).
+        """
         incident = Incident(
             id=f"inc-{uuid.uuid4().hex[:12]}",
             state=IncidentState.TRIAGING,
             service=service,
             severity="SEV3",
             summary=alert_summary,
-            created_at=datetime.now(timezone.utc),
+            created_at=created_at or datetime.now(timezone.utc),
         )
         await self.state.save(incident)
 

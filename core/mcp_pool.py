@@ -18,8 +18,13 @@ other by service name instead of localhost, without a second copy of the URL
 map.
 
 mode="live" talks to the configured streamable-http endpoints. mode="replay"
-answers from a frozen snapshot instead, so prompt/config changes can be scored
-in evals/run_eval.py without touching real systems (design doc section 11.3).
+answers from `canned_responses` instead - a {server: {tool: response_text}}
+map that evals/run_eval.py builds from each golden case's `mock_tools` block -
+so prompt/config changes can be scored deterministically without touching
+real systems (design doc section 11.3). Replay tool *schemas* are static
+(hardcoded below): specialists only ever call the same handful of tools with
+predictable argument shapes, so one canned answer per (server, tool) is
+enough for eval purposes - no per-argument matching.
 """
 
 from __future__ import annotations
@@ -41,9 +46,15 @@ def _env_override(server: str) -> str | None:
 
 
 class MCPPool:
-    def __init__(self, mode: str = "live", frozen_at: str | None = None):
+    def __init__(
+        self,
+        mode: str = "live",
+        frozen_at: str | None = None,
+        canned_responses: dict[str, dict[str, str]] | None = None,
+    ):
         self.mode = mode
         self.frozen_at = frozen_at
+        self.canned_responses = canned_responses or {}
         self._servers: dict = yaml.safe_load(CONFIG_PATH.read_text())
 
     def _url(self, server: str) -> str:
@@ -67,7 +78,9 @@ class MCPPool:
 
     async def call(self, server: str, tool_name: str, args: dict) -> str:
         if self.mode == "replay":
-            return replay_call(server, tool_name, args, self.frozen_at)
+            return self.canned_responses.get(server, {}).get(
+                tool_name, f"(replay) no canned response for {server}.{tool_name} - check the golden case's mock_tools"
+            )
         async with self._session(server) as session:
             result = await session.call_tool(tool_name, args)
         text = "\n".join(getattr(block, "text", str(block)) for block in result.content)
@@ -82,9 +95,46 @@ class MCPPool:
         """
 
 
-# TODO: populate from evals/golden/*.yaml snapshots
-REPLAY_TOOL_SCHEMAS: dict[str, list[dict]] = {}
+def _schema(name: str, properties: dict[str, str], required: list[str] | None = None) -> dict:
+    return {
+        "name": name,
+        "description": name,
+        "inputSchema": {
+            "type": "object",
+            "properties": {k: {"type": v} for k, v in properties.items()},
+            "required": required if required is not None else list(properties.keys()),
+        },
+    }
 
 
-def replay_call(server: str, tool_name: str, args: dict, frozen_at: str | None):
-    raise NotImplementedError("wire up evals/golden snapshots here")
+# Mirrors the real tool signatures in mcp_servers/*.py - kept here (not
+# imported from those modules) so replay mode never needs mcp_servers/'s own
+# dependencies (asyncpg, google-genai, ...) inside the core/api process.
+REPLAY_TOOL_SCHEMAS: dict[str, list[dict]] = {
+    "mcp-metrics": [
+        _schema("query_range", {"promql": "string", "start": "string", "end": "string", "step": "string"}),
+        _schema("list_service_slos", {"service": "string"}),
+        _schema("find_anomalies", {"service": "string", "window": "string"}),
+        _schema("get_dashboard_url", {"service": "string"}),
+    ],
+    "mcp-logs": [
+        _schema(
+            "search_logs",
+            {"service": "string", "query": "string", "since": "string", "limit": "integer"},
+            required=["service", "query", "since"],
+        ),
+        _schema("error_histogram", {"service": "string", "since": "string"}),
+        _schema("sample_traces", {"service": "string", "min_duration_ms": "integer"}),
+    ],
+    "mcp-scm": [
+        _schema("recent_deploys", {"service": "string", "since": "string"}),
+        _schema("get_diff_summary", {"service": "string", "from_sha": "string", "to_sha": "string"}),
+        _schema("get_pr", {"service": "string", "pr_number": "integer"}),
+        _schema("list_feature_flags", {"service": "string"}),
+    ],
+    "mcp-kb": [
+        _schema("search_runbook", {"query": "string", "service": "string"}),
+        _schema("search_past_incidents", {"symptoms": "string"}),
+        _schema("get_service_ownership", {"service": "string"}),
+    ],
+}

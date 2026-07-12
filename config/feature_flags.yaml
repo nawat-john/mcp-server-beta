@@ -1,0 +1,9 @@
+# Optional per-service feature-flag state, read by mcp-scm's list_feature_flags
+# tool. GitHub has no concept of feature flags, so there's nothing to query
+# there for this one - the design doc groups mcp-scm under "GitHub/ArgoCD" but
+# flags are usually a separate system (LaunchDarkly, Unleash, ...). This is a
+# stand-in until you wire up your real flag provider.
+checkout-api:
+  - flag: new-checkout-flow
+    enabled: true
+    changed_at: "2026-07-10T09:00:00Z"

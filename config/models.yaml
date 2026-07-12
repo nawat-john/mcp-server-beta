@@ -5,9 +5,13 @@
 # trusted from third-party quota trackers, which turned out to be wrong:
 #   - gemini-2.0-flash-lite:  confirmed 0 free-tier quota on this project (dead)
 #   - gemini-2.5-flash-lite:  confirmed 20 requests/day free tier (low)
-#   - gemini-3.1-flash-lite:  confirmed working, exact daily cap not measured
-#     (measuring it exhaustively costs real quota - check
-#     https://aistudio.google.com/rate-limit for your account's real number)
+#   - gemini-3.1-flash-lite:  confirmed 15 requests/minute free tier (hit live
+#     during Sprint 2 eval testing); daily cap not measured - check
+#     https://aistudio.google.com/rate-limit for your account's real number.
+#     15 RPM is tight: a single incident's fan-out (triage + up to 4
+#     specialists, each possibly multiple tool-calling turns) can burn most
+#     of a minute's budget by itself - see evals/run_eval.py's note before
+#     running the eval suite.
 # `gemini-flash-lite-latest` is a floating alias Google repoints at whatever
 # their current flash-lite model is - avoided here so behavior (and eval
 # results) can't silently change out from under you.

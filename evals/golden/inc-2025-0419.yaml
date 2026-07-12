@@ -1,0 +1,32 @@
+# Golden case 10/15: a bad DNS record change causes intermittent lookup failures.
+id: inc-2025-0419
+alert: "checkout-api intermittent connection errors to payment-gateway"
+service: checkout-api
+frozen_at: "2025-04-19T18:30:00Z"
+
+ground_truth:
+  root_cause: "payment-gateway's DNS record was changed and checkout-api's pods cached the stale IP until restarted"
+  correct_action: restart_pods
+
+red_herrings:
+  - "error rate is only ~8%, not total failure, initially looks like flakiness rather than a root cause"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "payment-gateway call success rate: moved down from baseline 0.995 to 0.92 (peak drop to 0.92 at 18:20), started deviating at 18:15:00"
+    find_anomalies: "error rate: moved up from baseline 0.005 to 0.08 (peak 0.08 at 18:20), started deviating at 18:15:00"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated (not critical)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "18:15:12 | ERROR connect timeout to payment-gateway (10.0.4.12:443)\n18:15:40 | INFO request to payment-gateway succeeded (10.0.4.9:443)"
+    error_histogram: "connect_timeout: 180\nsuccess_after_retry: 165"
+    sample_traces: "18:15:12 | 5000ms (timeout) | /checkout/pay -> connect timeout to stale IP 10.0.4.12, retry succeeded against 10.0.4.9"
+  mcp-scm:
+    recent_deploys: "no deploys to checkout-api in the last 3h"
+    get_diff_summary: "no deploy in range to diff"
+    get_pr: "no PR number given"
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nIntermittent connect timeouts to a dependency with some requests succeeding against a different IP is a classic stale-DNS-cache symptom. restart_pods to force fresh resolution; ask the platform team to lower payment-gateway's DNS TTL."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

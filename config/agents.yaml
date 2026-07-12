@@ -7,6 +7,7 @@ triage:
   servers: []
   allow_tools: []
   can_write: false
+  response_json: true # forces Gemini JSON mode - see agents/triage.py's parse()
 
 metrics:
   servers: [mcp-metrics]
@@ -32,11 +33,13 @@ synthesizer:
   servers: [] # no tools, on purpose - see design doc section 3, point 3
   allow_tools: []
   can_write: false
+  response_json: true # forces Gemini JSON mode - see agents/synthesizer.py's parse()
 
 reviewer:
   servers: []
   allow_tools: []
   can_write: false
+  response_json: true # forces Gemini JSON mode - see agents/reviewer.py's parse()
 
 action:
   servers: [mcp-ops]

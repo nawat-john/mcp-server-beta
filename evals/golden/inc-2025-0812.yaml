@@ -1,0 +1,32 @@
+# Golden case 14/15: a database migration takes an unexpectedly long table lock.
+id: inc-2025-0812
+alert: "checkout-api write queries timing out"
+service: checkout-api
+frozen_at: "2025-08-12T01:20:00Z"
+
+ground_truth:
+  root_cause: "migration 0047_add_order_index ran an ALTER TABLE that took a full table lock on orders for 6+ minutes under production load"
+  correct_action: rollback_deploy
+
+red_herrings:
+  - "postgres-primary's cpu looks fine (the lock, not cpu, is the bottleneck)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "write query latency: moved up from baseline 15ms to 30000ms (peak 30000ms/timeout at 01:16), started deviating at 01:15:00\npostgres-primary cpu: stable around 25% across the window"
+    find_anomalies: "write query latency: moved up from baseline 0.015 to 30.0 (peak 30.0 at 01:16), started deviating at 01:15:00\nlock_wait_count: moved up from baseline 0 to 340 (peak 340 at 01:17), started deviating at 01:15:05"
+    list_service_slos: "availability: target 99.9%, current burn rate critical (writes blocked)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "01:15:10 | ERROR statement timeout: canceling statement due to lock timeout on relation \"orders\"\n01:15:11 | ERROR statement timeout: canceling statement due to lock timeout on relation \"orders\""
+    error_histogram: "lock_timeout: 420"
+    sample_traces: "01:15:30 | 30000ms (timeout) | /checkout/pay -> INSERT INTO orders blocked on ACCESS EXCLUSIVE lock"
+  mcp-scm:
+    recent_deploys: "c5d6e7f | 2025-08-12T01:15:00Z | dba-bot | migrate: add composite index on orders(customer_id, created_at)"
+    get_diff_summary: "1 file changed, +12/-0\n  migrations/0047_add_order_index.sql: +12/-0 (added)\nreferenced PR(s): #5240"
+    get_pr: "#5240 Add order lookup index by dba-bot (merged)\nUses a plain CREATE INDEX (not CONCURRENTLY), which takes an ACCESS EXCLUSIVE lock for the duration of the build."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nWrite timeouts starting exactly at a migration deploy, with normal cpu, means a lock - check if the migration used CREATE INDEX CONCURRENTLY. Rollback isn't always possible for migrations already applied, but the deploy that triggered it should still be reverted to stop further lock attempts."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

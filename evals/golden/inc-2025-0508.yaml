@@ -1,0 +1,32 @@
+# Golden case 2/15: marketing-driven traffic spike exhausts the DB connection pool.
+id: inc-2025-0508
+alert: "checkout-api 502 rate > 5%"
+service: checkout-api
+frozen_at: "2025-05-08T11:05:00Z"
+
+ground_truth:
+  root_cause: "postgres connection pool exhausted under 4x normal traffic from a marketing campaign"
+  correct_action: scale_replicas
+
+red_herrings:
+  - "a deploy landed 90 minutes earlier (real, but unrelated timing)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "request rate: moved up from baseline 400 req/s to 1650 req/s starting 10:58:00, sustained"
+    find_anomalies: "request rate: moved up from baseline 400 to 1650 (peak 1700 at 11:02), started deviating at 10:58:00\nerror rate (5xx): moved up from baseline 0.05 to 0.09 (peak 0.09 at 11:03), started deviating at 11:00:10\ncpu: stable around 0.6 across the window"
+    list_service_slos: "availability: target 99.9%, current burn rate critical (12x normal)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "11:00:15 | ERROR could not obtain connection from pool within 5000ms\n11:00:22 | ERROR could not obtain connection from pool within 5000ms"
+    error_histogram: "pool_exhausted: 340\ntimeout: 90"
+    sample_traces: "11:01:02 | 5200ms | /cart/checkout -> blocked waiting on db connection pool"
+  mcp-scm:
+    recent_deploys: "a1b2c3d | 2025-05-08T09:30:00Z | asmith | chore: bump logging library version"
+    get_diff_summary: "2 files changed, +4/-4\n  requirements.txt: +2/-2 (modified)\nreferenced PR(s): #4901"
+    get_pr: "#4901 Bump logging library for CVE fix by asmith (merged)\nRoutine dependency bump, no behavior change."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nIf 5xx rate climbs with elevated request rate and no correlated deploy, scale replicas first - pool exhaustion is the usual cause under traffic spikes."
+    search_past_incidents: "inc-2025-0508 is itself the closest match on file (this is the first occurrence)."
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

@@ -1,0 +1,34 @@
+# Golden case 8/15: a cache stampede on redis-cache after a mass key expiry.
+# redis-cache isn't the incident's own service, so no mcp-ops tool (scoped to
+# checkout-api only) can touch it directly - correct_action is empty.
+id: inc-2025-0314
+alert: "checkout-api p99 > 2s, redis-cache cpu saturated"
+service: checkout-api
+frozen_at: "2025-03-14T03:05:00Z"
+
+ground_truth:
+  root_cause: "a cache stampede on redis-cache after thousands of pricing keys expired simultaneously (same TTL set at deploy time)"
+  correct_action: ""
+
+red_herrings:
+  - "checkout-api's own code hasn't changed in 2 weeks (real, and correctly points away from a checkout-api deploy)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "p99 latency: moved up from baseline 200ms to 2200ms (peak 2200ms at 03:02), started deviating at 03:00:00\nredis-cache cpu: moved up from baseline 20% to 98% (peak 98% at 03:01), started deviating at 03:00:00"
+    find_anomalies: "p99 latency: moved up from baseline 0.2 to 2.2 (peak 2.2 at 03:02), started deviating at 03:00:00\nredis-cache cpu: moved up from baseline 0.2 to 0.98 (peak 0.98 at 03:01), started deviating at 03:00:00"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "03:00:05 | WARN redis cache miss rate spiked to 85% (was 2%)\n03:00:06 | WARN pricing lookups falling back to postgres for nearly every request"
+    error_histogram: "no error-level spike - degraded latency, not errors"
+    sample_traces: "03:01:15 | 2100ms | /cart/price -> redis MISS, fallback query to postgres-primary"
+  mcp-scm:
+    recent_deploys: "8g9h0i1 | 2025-02-28T10:00:00Z | jdoe | perf: cache pricing lookups in redis with 2-week TTL"
+    get_diff_summary: "2 files changed, +25/-3\n  pricing/cache.py: +25/-3 (modified)\nreferenced PR(s): #4700"
+    get_pr: "#4700 Cache pricing lookups by jdoe (merged, 2 weeks ago)\nSets a flat 14-day TTL on all pricing cache keys - all keys written at deploy time expire at the same instant."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nCache stampedes from synchronized TTLs self-resolve once the cache refills, usually within 5-10 minutes. No checkout-api-side action helps; if it doesn't recover, escalate to the platform team for redis-cache directly (outside Sentinel's scope)."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

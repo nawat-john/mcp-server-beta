@@ -1,0 +1,33 @@
+# Golden case 6/15: the payment-gateway vendor has a full outage. Nothing in
+# mcp-ops can fix a third-party's own downtime - correct_action is empty.
+id: inc-2025-0206
+alert: "checkout-api payment failures 100%"
+service: checkout-api
+frozen_at: "2025-02-06T13:00:00Z"
+
+ground_truth:
+  root_cause: "payment-gateway (external vendor) is down - their status page confirms a full outage"
+  correct_action: ""
+
+red_herrings:
+  - "checkout-api's own error rate looks identical to a code bug (real symptom, external cause)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "payment-gateway call success rate: moved down from baseline 0.995 to 0.0 (peak 0.0 at 12:58), started deviating at 12:57:00"
+    find_anomalies: "error rate: moved up from baseline 0.01 to 1.0 (peak 1.0 at 12:58), started deviating at 12:57:00\ncheckout-api's own cpu/memory: stable across the window - the service itself is healthy"
+    list_service_slos: "availability: target 99.9%, current burn rate critical"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "12:57:05 | ERROR payment-gateway returned 503 Service Unavailable\n12:57:06 | ERROR payment-gateway returned 503 Service Unavailable"
+    error_histogram: "upstream_503: 940"
+    sample_traces: "12:57:10 | 200ms | /checkout/pay -> immediate 503 from payment-gateway, no local processing delay"
+  mcp-scm:
+    recent_deploys: "no deploys to checkout-api in the last 3h"
+    get_diff_summary: "no deploy in range to diff"
+    get_pr: "no PR number given"
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nIf every payment-gateway call fails with 503 and checkout-api's own metrics (cpu/memory) are flat, this is a vendor outage - check their status page, there's nothing to fix on our side. Failover provider is not yet implemented."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

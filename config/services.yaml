@@ -1,0 +1,13 @@
+# Maps a service name (as used in incident.service, alerts, etc.) to the
+# GitHub repo mcp-scm should query for it. Not part of an external service
+# catalog (the design doc doesn't specify one) - this is a stand-in, same
+# pattern as config/slos.yaml. Replace with your real service->repo mapping;
+# services with no entry here get "unknown service" from every mcp-scm tool.
+#
+# checkout-api is pointed at a real public repo (not an actual checkout
+# service) purely so mcp-scm's GitHub calls can be built and tested against
+# real data without needing your own token or repos.
+checkout-api:
+  owner: anthropics
+  repo: anthropic-sdk-python
+  default_branch: main

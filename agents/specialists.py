@@ -22,6 +22,8 @@ TEMPLATE = """You are the {domain} specialist on an SRE team.
 
 Your job is to answer exactly one question: "{focus_question}"
 Incident: {incident_summary}
+Incident detected at: {incident_time} (UTC) - use this, not your own sense of "now",
+whenever a tool needs a `since`/`start`/`end` argument.
 
 Rules:
 - Always use your tools to find real evidence. Never guess from general knowledge.
@@ -35,8 +37,10 @@ Rules:
 """
 
 
-def build_prompt(domain: str, incident_summary: str) -> str:
-    return TEMPLATE.format(domain=domain, focus_question=QUESTIONS[domain], incident_summary=incident_summary)
+def build_prompt(domain: str, incident_summary: str, incident_time: str) -> str:
+    return TEMPLATE.format(
+        domain=domain, focus_question=QUESTIONS[domain], incident_summary=incident_summary, incident_time=incident_time
+    )
 
 
 def parse_evidence(domain: str, raw: str) -> Evidence:

@@ -1,0 +1,32 @@
+# Golden case 12/15: a rate-limit config deploy is too aggressive and throttles real users.
+id: inc-2025-0618
+alert: "checkout-api 429 rate elevated, legitimate users blocked"
+service: checkout-api
+frozen_at: "2025-06-18T20:05:00Z"
+
+ground_truth:
+  root_cause: "deploy #5102 lowered the per-IP rate limit from 200 to 20 req/min, which is below what shared-NAT mobile users generate"
+  correct_action: rollback_deploy
+
+red_herrings:
+  - "customer support reports look like a payment-gateway problem at first glance (users just see failed checkouts)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "429 rate: moved up from baseline 0.001 to 0.22 (peak 0.22 at 19:50), started deviating at 19:45:00"
+    find_anomalies: "429 rate: moved up from baseline 0.001 to 0.22 (peak 0.22 at 19:50), started deviating at 19:45:00\nrequest rate: stable around baseline - this is not a traffic spike"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated (rate-limit rejections count against budget)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "19:45:05 | WARN rate limit exceeded for 203.0.113.9 (20 req/min cap)\n19:45:06 | WARN rate limit exceeded for 203.0.113.9 (20 req/min cap)"
+    error_histogram: "rate_limited: 1100"
+    sample_traces: "no slow traces - requests are being rejected instantly, not slowly"
+  mcp-scm:
+    recent_deploys: "b2c3d4e | 2025-06-18T19:45:00Z | ci-bot | chore: tighten checkout rate limits per security review"
+    get_diff_summary: "1 file changed, +1/-1\n  config/rate_limits.yaml: +1/-1 (modified)\nreferenced PR(s): #5102"
+    get_pr: "#5102 Tighten checkout rate limits by ci-bot (merged)\nLowers per-IP limit from 200 to 20 req/min. Security review didn't account for shared-NAT mobile carriers."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\n429 spikes starting exactly at a rate-limit config deploy, with flat request volume, means the new limit is too aggressive. Rollback restores the previous threshold immediately."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

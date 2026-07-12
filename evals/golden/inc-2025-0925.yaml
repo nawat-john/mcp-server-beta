@@ -1,0 +1,32 @@
+# Golden case 15/15: an autoscaler config regression leaves the service under-provisioned.
+id: inc-2025-0925
+alert: "checkout-api p99 > 2s during normal peak traffic"
+service: checkout-api
+frozen_at: "2025-09-25T17:50:00Z"
+
+ground_truth:
+  root_cause: "an autoscaler config deploy lowered max_replicas from 20 to 8, so the service can't scale to meet its normal daily peak"
+  correct_action: scale_replicas
+
+red_herrings:
+  - "traffic today is completely normal for a weekday peak, not a spike - easy to wrongly rule out capacity as the cause"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "p99 latency: moved up from baseline 250ms to 2400ms (peak 2400ms at 17:45), started deviating at 17:30:00\nreplica count: pinned at 8 since 16:00, previously scaled to 18-20 at this time of day"
+    find_anomalies: "p99 latency: moved up from baseline 0.25 to 2.4 (peak 2.4 at 17:45), started deviating at 17:30:00\ncpu per pod: moved up from baseline 45% to 96% (peak 96% at 17:40), started deviating at 17:28:00"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "17:30:05 | WARN request queue depth at 400 (normal <20)\n17:31:00 | WARN request queue depth at 650"
+    error_histogram: "no error-level spike - degraded latency under saturation, not outright failures"
+    sample_traces: "17:35:20 | 2200ms | /checkout/pay -> request queued 2000ms waiting for a free worker thread"
+  mcp-scm:
+    recent_deploys: "d8e9f0a | 2025-09-25T16:00:00Z | ci-bot | chore: reduce autoscaler max_replicas to cut cost"
+    get_diff_summary: "1 file changed, +1/-1\n  k8s/checkout-api-hpa.yaml: +1/-1 (modified)\nreferenced PR(s): #5310"
+    get_pr: "#5310 Lower checkout-api max replicas by ci-bot (merged)\nDropped max_replicas from 20 to 8 based on a cost review that used off-peak traffic data."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nIf p99 degrades under normal (not spiked) traffic with cpu per pod pinned near 100% and replica count flat, the service is under-provisioned - check for a recent autoscaler config change before assuming a code regression. scale_replicas manually while the HPA config is fixed."
+    search_past_incidents: "inc-2025-0508 (similarity 0.62): checkout-api started returning 502s for 8 minutes during a traffic spike from a marketing campaign\n  root cause: connection pool to postgres-primary exhausted under 4x normal traffic\n  resolution: scaled checkout-api replicas from 6 to 14, then raised the pool size and set up autoscaling"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

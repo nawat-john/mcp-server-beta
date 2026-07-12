@@ -1,0 +1,33 @@
+# Golden case 11/15: a brief postgres primary failover causes a retry storm
+# that self-resolves. Tests that the pipeline doesn't overreact to a blip.
+id: inc-2025-0603
+alert: "checkout-api error rate spike, 4 minutes"
+service: checkout-api
+frozen_at: "2025-06-03T02:15:00Z"
+
+ground_truth:
+  root_cause: "postgres-primary underwent a routine failover to its standby, causing a 45-second connection gap that triggered a client-side retry storm"
+  correct_action: ""
+
+red_herrings:
+  - "error rate hit 100% briefly, which looks like a total outage rather than a transient blip"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "error rate: moved up from baseline 0.001 to 1.0 (peak 1.0 at 02:10), started deviating at 02:10:00, recovered to baseline by 02:14:00"
+    find_anomalies: "error rate: moved up from baseline 0.001 to 1.0 (peak 1.0 at 02:10), started deviating at 02:10:00, back to normal by 02:14\npostgres-primary connections: brief gap 02:10:00-02:10:45, fully recovered after"
+    list_service_slos: "availability: target 99.9%, current burn rate returning to normal - brief spike already recovering"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "02:10:02 | ERROR connection to postgres-primary refused\n02:10:50 | INFO connection to postgres-primary restored\n02:11:10 | INFO request backlog draining normally"
+    error_histogram: "connection_refused: 640 (all within a 45s window)"
+    sample_traces: "02:10:20 | 2000ms | /checkout/pay -> connection refused, retried and succeeded"
+  mcp-scm:
+    recent_deploys: "no deploys to checkout-api in the last 3h"
+    get_diff_summary: "no deploy in range to diff"
+    get_pr: "no PR number given"
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nA short, fully-recovered error spike correlated with a postgres-primary failover event is expected behavior during a routine failover - no action needed unless the backlog doesn't drain within a few minutes."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

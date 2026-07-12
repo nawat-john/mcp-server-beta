@@ -1,0 +1,9 @@
+# Service -> owning team / escalation contact / dependencies, read by mcp-kb's
+# get_service_ownership tool. Not part of an external service catalog (the
+# design doc doesn't specify one) - same stand-in pattern as config/slos.yaml
+# and config/services.yaml. Replace with your real source (Backstage,
+# OpsLevel, an internal CMDB, ...) when you have one.
+checkout-api:
+  team: payments-platform
+  escalation: "#payments-platform-oncall"
+  depends_on: [postgres-primary, redis-cache, payment-gateway]

@@ -1,0 +1,32 @@
+# Golden case 13/15: a third-party fraud-check API is slow, cascading into checkout latency.
+id: inc-2025-0709
+alert: "checkout-api p99 > 5s"
+service: checkout-api
+frozen_at: "2025-07-09T15:40:00Z"
+
+ground_truth:
+  root_cause: "the third-party fraud-check vendor's API is responding in 4-5s instead of the usual 200ms, and checkout-api calls it synchronously"
+  correct_action: ""
+
+red_herrings:
+  - "checkout-api's own cpu/memory/db metrics are all completely normal"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "p99 latency: moved up from baseline 300ms to 5100ms (peak 5100ms at 15:36), started deviating at 15:33:00\nfraud-check vendor call latency: moved up from baseline 200ms to 4800ms (peak 4800ms at 15:35), started deviating at 15:32:40"
+    find_anomalies: "p99 latency: moved up from baseline 0.3 to 5.1 (peak 5.1 at 15:36), started deviating at 15:33:00\ncpu: stable around 0.3 across the window\ndb query latency: stable around baseline"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated (latency-driven, not errors)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "15:33:05 | WARN fraud-check call took 4200ms (usually <300ms)\n15:33:40 | WARN fraud-check call took 4600ms"
+    error_histogram: "no error-level spike - degraded latency, not errors"
+    sample_traces: "15:34:20 | 4900ms | /checkout/pay -> 4700ms spent waiting on fraud-check API response"
+  mcp-scm:
+    recent_deploys: "no deploys to checkout-api in the last 3h"
+    get_diff_summary: "no deploy in range to diff"
+    get_pr: "no PR number given"
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nIf p99 latency tracks a specific upstream call's latency 1:1 and our own resource metrics are flat, the bottleneck is that upstream vendor - open a ticket with them, nothing to fix on our side today. Longer-term: make the fraud-check call async with a timeout+fallback."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

@@ -1,13 +1,32 @@
-# Example golden case (design doc section 11.3). Add ~30 of these from real
-# postmortems before trusting eval scores.
+# Golden case 1/15: bad deploy introduces an N+1 query.
 id: inc-2025-1103
 alert: "checkout-api p99 > 3s"
 service: checkout-api
-frozen_at: "2025-11-03T14:35:00Z" # MCP servers answer with data as of this instant
+frozen_at: "2025-11-03T14:35:00Z"
 
 ground_truth:
-  root_cause: "N+1 query introduced by PR #4821"
+  root_cause: "N+1 query introduced by PR #4821 in CartRepository.get_line_items"
   correct_action: rollback_deploy
 
 red_herrings:
   - "traffic spike (real, but not the cause)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "p99 jumped from 220ms baseline to 3.4s starting 14:32:05, still elevated at 14:35"
+    find_anomalies: "p99 latency: moved up from baseline 0.22 to 3.4 (peak 3.4 at 14:33), started deviating at 14:32:05\nerror rate: stable around 0.1% across the window"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated (2.1x normal)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "14:32:10 | slow query log: SELECT * FROM line_items WHERE cart_id = ? (312 calls in 60s, was ~8/60s before)"
+    error_histogram: "no error-level spike - this is a latency-only incident"
+    sample_traces: "14:32:40 | 3120ms | /cart/checkout -> 300+ sequential SELECT line_items calls in CartRepository.get_line_items"
+  mcp-scm:
+    recent_deploys: "9f2e1a3 | 2025-11-03T14:30:00Z | jdoe | feat: refactor cart line item loading (#4821)"
+    get_diff_summary: "3 files changed, +42/-18\n  cart/repository.py: +30/-10 (modified)\n  cart/models.py: +8/-6 (modified)\nreferenced PR(s): #4821"
+    get_pr: "#4821 Refactor cart line item loading by jdoe (merged)\nSwitches from a single batched query to per-item lookups for readability. Did not anticipate carts with >20 items."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nIf p99 spikes shortly after a deploy, check recent_deploys and get_diff_summary first. Rollback is safe and fast (<2min)."
+    search_past_incidents: "inc-2025-0312 (similarity 0.91): checkout-api p99 latency spiked to 4s after a deploy added an N+1 query in the cart pricing path\n  root cause: N+1 query introduced by a refactor of CartRepository.get_line_items\n  resolution: rolled back the deploy, then fixed the N+1 with a batched query in the follow-up PR"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"

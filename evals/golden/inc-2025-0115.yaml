@@ -1,0 +1,32 @@
+# Golden case 5/15: slow memory leak leads to OOM kills and pod restarts.
+id: inc-2025-0115
+alert: "checkout-api pods OOMKilled repeatedly"
+service: checkout-api
+frozen_at: "2025-01-15T22:40:00Z"
+
+ground_truth:
+  root_cause: "a memory leak in the new session-cache module introduced 3 days earlier grows unbounded until OOM"
+  correct_action: restart_pods
+
+red_herrings:
+  - "a traffic dip right before the incident (real, coincidental)"
+
+mock_tools:
+  mcp-metrics:
+    query_range: "memory: moved up from baseline 512MB to 3900MB (peak 3900MB at 22:38), started deviating at 19:00:00, sawtooth pattern resetting on each restart"
+    find_anomalies: "memory: moved up from baseline 512 to 3900 (peak 3900 at 22:38), started deviating at 19:00:00\nrestart count: moved up from baseline 0 to 6 (peak 6 at 22:39), started deviating at 20:15:00"
+    list_service_slos: "availability: target 99.9%, current burn rate elevated (brief gaps during each restart)"
+    get_dashboard_url: "http://grafana.internal/d/checkout-api"
+  mcp-logs:
+    search_logs: "22:38:50 | WARN heap usage at 95%, GC pressure high\n22:39:02 | FATAL OutOfMemoryError: Java heap space"
+    error_histogram: "oom_kill: 6"
+    sample_traces: "no slow traces - this is a memory, not latency, incident"
+  mcp-scm:
+    recent_deploys: "3f4a5b6 | 2025-01-12T10:00:00Z | rlee | feat: add in-memory session cache to reduce redis round-trips"
+    get_diff_summary: "5 files changed, +210/-15\n  session/cache.py: +180/-5 (added)\nreferenced PR(s): #4650"
+    get_pr: "#4650 Add in-memory session cache by rlee (merged)\nCaches session objects in a plain dict keyed by session_id with no eviction policy."
+    list_feature_flags: "no feature flags tracked for checkout-api"
+  mcp-kb:
+    search_runbook: "# checkout-api Runbook\nFor OOM kills, restart_pods is the immediate mitigation to restore capacity while the underlying leak is fixed and rolled out."
+    search_past_incidents: "no closely similar past incidents on file"
+    get_service_ownership: "team: payments-platform\nescalation: #payments-platform-oncall\ndepends on: postgres-primary, redis-cache, payment-gateway"
