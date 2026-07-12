@@ -39,20 +39,39 @@ contract table.
 
 ## Status
 
-This is a scaffold: every MCP tool and most orchestration internals are stubs
-(`raise NotImplementedError`) with the intended contract documented in their
-docstrings. Nothing here has been run yet. Follow the sprint plan in design
-doc section 14 — Sprint 1 is "read": wire up `mcp-metrics` + `mcp-logs` for
-real, then `sentinel investigate --alert "..." --service "..."` should print
-findings from two live systems.
+Sprint 1 (design doc section 14) is implemented: `mcp-metrics` (Prometheus)
+and `mcp-logs` (Loki) are real, `core/mcp_pool.py` opens live streamable-http
+MCP sessions, and the CLI runs the Metrics + Logs specialists end-to-end.
+Everything else — `mcp-scm`, `mcp-kb`, `mcp-ops`, `mcp-slack`, the FastAPI
+routes, Postgres-backed state — is still a stub (`raise NotImplementedError`)
+with the intended contract documented in its docstring.
 
 ## Setup
 
 ```bash
-cp .env.example .env   # fill in ANTHROPIC_API_KEY at minimum
+cp .env.example .env   # fill in GEMINI_API_KEY at minimum (free key: aistudio.google.com/apikey)
 pip install -e ".[dev]"
-docker compose up -d db redis   # everything else is still stubs
+pip install -r mcp_servers/requirements.txt
 ```
+
+You need a Prometheus and a Loki reachable at the URLs in `.env`
+(`PROMETHEUS_URL`, `LOKI_URL` — default to `localhost:9090`/`localhost:3100`).
+If you don't have them running already, the quickest way to get real data to
+query is `docker compose up -d prometheus loki` from a stack that scrapes an
+actual service — there isn't one bundled here, since Sentinel is meant to
+point at your existing observability stack, not ship its own.
+
+Start the two servers Sprint 1 needs, each in its own terminal:
+
+```bash
+python mcp_servers/metrics_server.py
+python mcp_servers/logs_server.py
+```
+
+Then run the CLI, which fans out to every specialist in `config/agents.yaml`
+but only Metrics and Logs will get real answers until the rest of Sprint 2's
+servers are implemented — `change` and `knowledge` will time out and get
+skipped (`core/orchestrator.py`'s `fan_out` tolerates that by design):
 
 ```bash
 sentinel investigate --alert "checkout-api p99 > 3s" --service checkout-api

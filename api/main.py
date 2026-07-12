@@ -8,14 +8,23 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 
 from core import approval, rbac
 from core.bootstrap import build_orchestrator
 
-app = FastAPI(title="Sentinel")
 orchestrator = build_orchestrator()
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    yield
+    await orchestrator.close()  # each MCP session is a live connection - don't leak it on shutdown
+
+
+app = FastAPI(title="Sentinel", lifespan=_lifespan)
 
 
 @app.post("/webhook/alert")

@@ -1,27 +1,31 @@
-# Where each MCP server lives. mcp-ops is deliberately reachable by only the
-# `action` agent (see config/agents.yaml) and sits on an isolated docker network
-# (see docker-compose.yml's ops_net) - config alone is not the only barrier.
+# Where each MCP server lives when you run them locally
+# (`python mcp_servers/x_server.py`), which is how Sprint 1 is meant to be
+# exercised - see the README's "Sprint 1" section.
+#
+# core/mcp_pool.py lets you override any entry with an MCP_<NAME>_URL env var,
+# e.g. MCP_METRICS_URL - that's what docker-compose.yml sets so containers
+# reach each other by service name instead of localhost.
 
 mcp-metrics:
   transport: streamable-http
-  url: http://mcp-metrics:8081/mcp
+  url: http://localhost:8081/mcp
 
 mcp-logs:
   transport: streamable-http
-  url: http://mcp-logs:8082/mcp
+  url: http://localhost:8082/mcp
 
 mcp-scm:
   transport: streamable-http
-  url: http://mcp-scm:8083/mcp
+  url: http://localhost:8083/mcp
 
 mcp-kb:
   transport: streamable-http
-  url: http://mcp-kb:8085/mcp
+  url: http://localhost:8085/mcp
 
 mcp-slack:
   transport: streamable-http
-  url: http://mcp-slack:8084/mcp
+  url: http://localhost:8084/mcp
 
 mcp-ops:
   transport: streamable-http
-  url: http://mcp-ops:8090/mcp
+  url: http://localhost:8090/mcp

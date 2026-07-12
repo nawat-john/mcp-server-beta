@@ -10,11 +10,13 @@ from core.bootstrap import build_orchestrator
 
 async def _investigate(alert: str, service: str) -> None:
     orchestrator = build_orchestrator()
-    incident = await orchestrator.investigate(alert, service, dry=True)
-
-    print(f"incident {incident.id} [{incident.state.value}]")
-    for e in incident.evidence:
-        print(f"\n[{e.agent}] ({e.confidence})\n{e.finding}")
+    try:
+        incident = await orchestrator.investigate(alert, service, dry=True)
+        print(f"incident {incident.id} [{incident.state.value}]")
+        for e in incident.evidence:
+            print(f"\n[{e.agent}] ({e.confidence})\n{e.finding}")
+    finally:
+        await orchestrator.close()  # each MCP session is a live connection - don't leak it
 
 
 def main() -> None:

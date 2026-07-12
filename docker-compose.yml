@@ -6,28 +6,37 @@ services:
     environment:
       DATABASE_URL: postgres://sentinel:pass@db/sentinel
       REDIS_URL: redis://redis:6379/0
+      # override config/servers.yaml's localhost defaults with docker DNS names
+      MCP_METRICS_URL: http://mcp-metrics:8081/mcp
+      MCP_LOGS_URL: http://mcp-logs:8082/mcp
+      MCP_SCM_URL: http://mcp-scm:8083/mcp
+      MCP_KB_URL: http://mcp-kb:8085/mcp
+      MCP_SLACK_URL: http://mcp-slack:8084/mcp
+      MCP_OPS_URL: http://mcp-ops:8090/mcp
     depends_on: [db, redis, mcp-metrics, mcp-logs, mcp-scm, mcp-kb, mcp-slack]
     networks: [default, ops_net]
 
   # ---- read-only MCP servers: can share the default network ----
   mcp-metrics:
     build: ./mcp_servers
-    command: python metrics_server.py --transport streamable-http --port 8081
-    environment: { PROMETHEUS_URL: http://prometheus:9090 }
+    command: python metrics_server.py --transport streamable-http --host 0.0.0.0 --port 8081
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+      GRAFANA_URL: http://grafana:3000
 
   mcp-logs:
     build: ./mcp_servers
-    command: python logs_server.py --transport streamable-http --port 8082
+    command: python logs_server.py --transport streamable-http --host 0.0.0.0 --port 8082
     environment: { LOKI_URL: http://loki:3100 }
 
   mcp-scm:
     build: ./mcp_servers
-    command: python scm_server.py --transport streamable-http --port 8083
+    command: python scm_server.py --transport streamable-http --host 0.0.0.0 --port 8083
     environment: { GITHUB_TOKEN: ${GITHUB_READONLY_TOKEN} } # read-only scope only
 
   mcp-kb:
     build: ./mcp_servers
-    command: python kb_server.py --transport streamable-http --port 8085
+    command: python kb_server.py --transport streamable-http --host 0.0.0.0 --port 8085
     environment:
       CONFLUENCE_URL: ${CONFLUENCE_URL}
       CONFLUENCE_TOKEN: ${CONFLUENCE_TOKEN}
@@ -36,13 +45,13 @@ services:
 
   mcp-slack:
     build: ./mcp_servers
-    command: python slack_server.py --transport streamable-http --port 8084
+    command: python slack_server.py --transport streamable-http --host 0.0.0.0 --port 8084
     environment: { SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN} }
 
   # ---- write-capable MCP server: isolated network + isolated credential ----
   mcp-ops:
     build: ./mcp_servers
-    command: python ops_server.py --transport streamable-http --port 8090
+    command: python ops_server.py --transport streamable-http --host 0.0.0.0 --port 8090
     environment:
       KUBE_SA_TOKEN: ${KUBE_DEPLOY_SA_TOKEN} # scoped to deployments:patch only, never cluster-admin
       REQUIRE_APPROVAL_TOKEN: "true" # refuse any call without a valid approval token

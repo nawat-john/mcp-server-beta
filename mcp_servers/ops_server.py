@@ -90,6 +90,9 @@ def toggle_feature_flag(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--transport", default="streamable-http")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args()
-    mcp.run(transport=args.transport, port=args.port)
+    mcp.settings.host = args.host
+    mcp.settings.port = args.port
+    mcp.run(transport=args.transport)

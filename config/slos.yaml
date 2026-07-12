@@ -1,0 +1,12 @@
+# Optional per-service SLO definitions, read by mcp-metrics' list_service_slos
+# tool and its metrics://slo/{service} resource. Not part of an external SLO
+# system (the design doc doesn't specify one) - this is a stand-in. Swap for
+# your real source (Sloth, OpenSLO, a dashboard-as-code repo, ...) when you
+# have one; services with no entry here just report "no SLO defined".
+
+checkout-api:
+  - name: availability
+    target: "99.9%"
+    burn_rate_promql: >-
+      1 - (sum(rate(http_requests_total{service="checkout-api",status=~"5.."}[5m]))
+      / sum(rate(http_requests_total{service="checkout-api"}[5m])))

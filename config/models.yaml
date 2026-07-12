@@ -1,13 +1,32 @@
 # Model string per agent, kept in one place - never hardcoded across the codebase.
-# Model names drift as new versions ship: check the latest names against provider
-# docs before pointing this at production (design doc section 5, note).
+#
+# Everything runs on gemini-3.1-flash-lite, the current flash-lite generation.
+# Verified live against this project's own API key (2026-07-12) rather than
+# trusted from third-party quota trackers, which turned out to be wrong:
+#   - gemini-2.0-flash-lite:  confirmed 0 free-tier quota on this project (dead)
+#   - gemini-2.5-flash-lite:  confirmed 20 requests/day free tier (low)
+#   - gemini-3.1-flash-lite:  confirmed working, exact daily cap not measured
+#     (measuring it exhaustively costs real quota - check
+#     https://aistudio.google.com/rate-limit for your account's real number)
+# `gemini-flash-lite-latest` is a floating alias Google repoints at whatever
+# their current flash-lite model is - avoided here so behavior (and eval
+# results) can't silently change out from under you.
+#
+# Using one model for every agent means the whole pipeline shares a single
+# free-tier quota bucket - swap individual agents to a heavier model (e.g.
+# gemini-3.1-flash / gemini-2.5-pro) once free-tier throughput becomes the
+# bottleneck, not before.
+#
+# Re-verify against https://ai.google.dev/gemini-api/docs/rate-limits (or by
+# hitting the model directly, as above) before relying on this in production -
+# quotas and model availability drift fast.
 agent_models:
-  triage: claude-haiku-4-5-20251001
-  metrics: claude-sonnet-5
-  logs: claude-sonnet-5
-  change: claude-sonnet-5
-  knowledge: claude-sonnet-5
-  synthesizer: claude-opus-4-8
-  reviewer: claude-sonnet-5
-  action: claude-sonnet-5
-  comms: claude-haiku-4-5-20251001
+  triage: gemini-3.1-flash-lite
+  metrics: gemini-3.1-flash-lite
+  logs: gemini-3.1-flash-lite
+  change: gemini-3.1-flash-lite
+  knowledge: gemini-3.1-flash-lite
+  synthesizer: gemini-3.1-flash-lite
+  reviewer: gemini-3.1-flash-lite
+  action: gemini-3.1-flash-lite
+  comms: gemini-3.1-flash-lite

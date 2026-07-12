@@ -60,7 +60,10 @@ async def run_eval() -> list[dict]:
     for case in load_golden_cases():
         pool = MCPPool(mode="replay", frozen_at=case.frozen_at)
         orchestrator = build_orchestrator(pool=pool)
-        incident = await orchestrator.investigate(case.alert, case.service, dry=True)
+        try:
+            incident = await orchestrator.investigate(case.alert, case.service, dry=True)
+        finally:
+            await orchestrator.close()  # each case gets its own pool - don't leak it between cases
 
         top1 = incident.hypotheses[0] if incident.hypotheses else None
         scores.append(

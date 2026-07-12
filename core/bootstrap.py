@@ -1,4 +1,4 @@
-"""Wires config/*.yaml + the Anthropic client into a ready-to-use Orchestrator.
+"""Wires config/*.yaml + the Gemini client into a ready-to-use Orchestrator.
 Used by api/main.py, core/cli.py, and evals/run_eval.py so there's exactly one
 place that assembles the system.
 """
@@ -8,8 +8,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import anthropic
 import yaml
+from dotenv import load_dotenv
+from google import genai
 
 from agents import comms as comms_module
 from core.agent import Agent
@@ -18,6 +19,8 @@ from core.orchestrator import Orchestrator
 from core.state import IncidentStore
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+
+load_dotenv()  # single assembly point (cli.py, api/main.py, evals/run_eval.py all import this module)
 
 
 def _load_yaml(name: str) -> dict:
@@ -28,7 +31,7 @@ def build_orchestrator(*, pool: MCPPool | None = None) -> Orchestrator:
     agents_cfg = _load_yaml("agents.yaml")
     models_cfg = _load_yaml("models.yaml")["agent_models"]
 
-    client = anthropic.AsyncAnthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     pool = pool or MCPPool()
     state = IncidentStore()
 
@@ -37,4 +40,4 @@ def build_orchestrator(*, pool: MCPPool | None = None) -> Orchestrator:
     }
     comms_module.bind(agents["comms"])
 
-    return Orchestrator(agents, state, comms_module)
+    return Orchestrator(agents, state, comms_module, pool)

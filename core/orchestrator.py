@@ -15,6 +15,7 @@ from agents import synthesizer as synthesizer_prompts
 from agents import triage as triage_prompts
 from core import approval, telemetry
 from core.agent import Agent
+from core.mcp_pool import MCPPool
 from core.models import Incident, IncidentState
 from core.state import IncidentStore
 
@@ -27,10 +28,18 @@ class NoEvidenceError(RuntimeError):
 
 
 class Orchestrator:
-    def __init__(self, agents: dict[str, Agent], state: IncidentStore, comms):
+    def __init__(self, agents: dict[str, Agent], state: IncidentStore, comms, pool: MCPPool):
         self.agents = agents
         self.state = state
         self.comms = comms
+        self.pool = pool
+
+    async def close(self) -> None:
+        """Every MCP session the pool opened is a live streamable-http connection -
+        call this when you're done with the orchestrator (see core/cli.py,
+        api/main.py's shutdown handler, evals/run_eval.py) or they leak.
+        """
+        await self.pool.close()
 
     async def fan_out(self, incident: Incident, targets: list[str]) -> list:
         """Ask every target specialist at once - total time is the slowest one, not the sum."""
