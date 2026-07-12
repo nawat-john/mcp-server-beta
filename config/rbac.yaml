@@ -1,0 +1,11 @@
+# Who may approve what (design doc section 10.2). core/rbac.py loads this.
+roles:
+  oncall:
+    can_approve: [SEV3, SEV4]
+    can_approve_risk: [low, medium]
+  senior_sre:
+    can_approve: [SEV1, SEV2, SEV3, SEV4]
+    can_approve_risk: [low, medium, high]
+  observer:
+    can_approve: []
+    can_approve_risk: []

@@ -1,0 +1,67 @@
+services:
+  api:
+    build: .
+    command: uvicorn api.main:app --host 0.0.0.0
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://sentinel:pass@db/sentinel
+      REDIS_URL: redis://redis:6379/0
+    depends_on: [db, redis, mcp-metrics, mcp-logs, mcp-scm, mcp-kb, mcp-slack]
+    networks: [default, ops_net]
+
+  # ---- read-only MCP servers: can share the default network ----
+  mcp-metrics:
+    build: ./mcp_servers
+    command: python metrics_server.py --transport streamable-http --port 8081
+    environment: { PROMETHEUS_URL: http://prometheus:9090 }
+
+  mcp-logs:
+    build: ./mcp_servers
+    command: python logs_server.py --transport streamable-http --port 8082
+    environment: { LOKI_URL: http://loki:3100 }
+
+  mcp-scm:
+    build: ./mcp_servers
+    command: python scm_server.py --transport streamable-http --port 8083
+    environment: { GITHUB_TOKEN: ${GITHUB_READONLY_TOKEN} } # read-only scope only
+
+  mcp-kb:
+    build: ./mcp_servers
+    command: python kb_server.py --transport streamable-http --port 8085
+    environment:
+      CONFLUENCE_URL: ${CONFLUENCE_URL}
+      CONFLUENCE_TOKEN: ${CONFLUENCE_TOKEN}
+      DATABASE_URL: postgres://sentinel:pass@db/sentinel # pgvector for past-incident search
+    depends_on: [db]
+
+  mcp-slack:
+    build: ./mcp_servers
+    command: python slack_server.py --transport streamable-http --port 8084
+    environment: { SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN} }
+
+  # ---- write-capable MCP server: isolated network + isolated credential ----
+  mcp-ops:
+    build: ./mcp_servers
+    command: python ops_server.py --transport streamable-http --port 8090
+    environment:
+      KUBE_SA_TOKEN: ${KUBE_DEPLOY_SA_TOKEN} # scoped to deployments:patch only, never cluster-admin
+      REQUIRE_APPROVAL_TOKEN: "true" # refuse any call without a valid approval token
+    networks: [ops_net] # only `api` can reach this - not the other MCP servers
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: pass
+      POSTGRES_DB: sentinel
+    volumes: [db_data:/var/lib/postgresql/data]
+
+  redis:
+    image: redis:7 # approval tokens + kill switch (design doc section 10.4)
+
+volumes:
+  db_data:
+
+networks:
+  default:
+  ops_net: { internal: true }

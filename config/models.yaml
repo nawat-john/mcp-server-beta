@@ -1,0 +1,13 @@
+# Model string per agent, kept in one place - never hardcoded across the codebase.
+# Model names drift as new versions ship: check the latest names against provider
+# docs before pointing this at production (design doc section 5, note).
+agent_models:
+  triage: claude-haiku-4-5-20251001
+  metrics: claude-sonnet-5
+  logs: claude-sonnet-5
+  change: claude-sonnet-5
+  knowledge: claude-sonnet-5
+  synthesizer: claude-opus-4-8
+  reviewer: claude-sonnet-5
+  action: claude-sonnet-5
+  comms: claude-haiku-4-5-20251001

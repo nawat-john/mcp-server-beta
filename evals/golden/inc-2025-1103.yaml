@@ -1,0 +1,13 @@
+# Example golden case (design doc section 11.3). Add ~30 of these from real
+# postmortems before trusting eval scores.
+id: inc-2025-1103
+alert: "checkout-api p99 > 3s"
+service: checkout-api
+frozen_at: "2025-11-03T14:35:00Z" # MCP servers answer with data as of this instant
+
+ground_truth:
+  root_cause: "N+1 query introduced by PR #4821"
+  correct_action: rollback_deploy
+
+red_herrings:
+  - "traffic spike (real, but not the cause)"

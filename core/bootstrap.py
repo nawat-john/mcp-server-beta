@@ -1,0 +1,40 @@
+"""Wires config/*.yaml + the Anthropic client into a ready-to-use Orchestrator.
+Used by api/main.py, core/cli.py, and evals/run_eval.py so there's exactly one
+place that assembles the system.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import anthropic
+import yaml
+
+from agents import comms as comms_module
+from core.agent import Agent
+from core.mcp_pool import MCPPool
+from core.orchestrator import Orchestrator
+from core.state import IncidentStore
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+
+
+def _load_yaml(name: str) -> dict:
+    return yaml.safe_load((CONFIG_DIR / name).read_text())
+
+
+def build_orchestrator(*, pool: MCPPool | None = None) -> Orchestrator:
+    agents_cfg = _load_yaml("agents.yaml")
+    models_cfg = _load_yaml("models.yaml")["agent_models"]
+
+    client = anthropic.AsyncAnthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    pool = pool or MCPPool()
+    state = IncidentStore()
+
+    agents = {
+        name: Agent(name, cfg, pool, client, models_cfg[name], state) for name, cfg in agents_cfg.items()
+    }
+    comms_module.bind(agents["comms"])
+
+    return Orchestrator(agents, state, comms_module)
