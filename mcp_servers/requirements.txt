@@ -5,3 +5,4 @@ python-dotenv>=1.0
 google-genai>=1.0
 asyncpg>=0.30
 pgvector>=0.3
+slack-sdk>=3.33

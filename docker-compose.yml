@@ -46,7 +46,11 @@ services:
   mcp-slack:
     build: ./mcp_servers
     command: python slack_server.py --transport streamable-http --host 0.0.0.0 --port 8084
-    environment: { SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN} }
+    environment:
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN}
+      SLACK_INCIDENTS_CHANNEL: ${SLACK_INCIDENTS_CHANNEL}
+      DATABASE_URL: postgres://sentinel:pass@db/sentinel # resolves incident_id -> Slack thread, see mcp_servers/slack_server.py
+    depends_on: [db]
 
   # ---- write-capable MCP server: isolated network + isolated credential ----
   mcp-ops:

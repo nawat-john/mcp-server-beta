@@ -41,6 +41,32 @@ reviewer:
   can_write: false
   response_json: true # forces Gemini JSON mode - see agents/reviewer.py's parse()
 
+followup:
+  # Answers a human's follow-up question inside an incident's Slack thread
+  # (US-2, design doc section 2) - sees every read-only server so it can chase
+  # whatever was actually asked ("what did that deploy change?"), using the
+  # incident's existing evidence + transcript as context (see
+  # agents/followup.py). Union of the four specialists' allow_tools below.
+  servers: [mcp-metrics, mcp-logs, mcp-scm, mcp-kb]
+  allow_tools:
+    [
+      query_range,
+      list_service_slos,
+      find_anomalies,
+      get_dashboard_url,
+      search_logs,
+      error_histogram,
+      sample_traces,
+      recent_deploys,
+      get_diff_summary,
+      get_pr,
+      list_feature_flags,
+      search_runbook,
+      search_past_incidents,
+      get_service_ownership,
+    ]
+  can_write: false
+
 action:
   servers: [mcp-ops]
   allow_tools: [rollback_deploy, scale_replicas, restart_pods, toggle_feature_flag]
@@ -50,5 +76,5 @@ action:
 
 comms:
   servers: [mcp-slack]
-  allow_tools: [post_incident_update, request_approval, create_incident_thread]
+  allow_tools: [post_incident_update, request_approval, create_incident_thread, post_incident_brief]
   can_write: true

@@ -30,6 +30,7 @@ agent_models:
   logs: gemini-3.1-flash-lite
   change: gemini-3.1-flash-lite
   knowledge: gemini-3.1-flash-lite
+  followup: gemini-3.1-flash-lite
   synthesizer: gemini-3.1-flash-lite
   reviewer: gemini-3.1-flash-lite
   action: gemini-3.1-flash-lite

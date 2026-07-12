@@ -40,4 +40,9 @@ def build_orchestrator(*, pool: MCPPool | None = None) -> Orchestrator:
     }
     comms_module.bind(agents["comms"])
 
-    return Orchestrator(agents, state, comms_module, pool)
+    # Sprint 3 DoD (design doc roadmap section 14): shadow mode is the
+    # default - brief posted, no action proposed. Sprint 4 flips this off
+    # once the team has confirmed the brief is actually useful.
+    shadow_mode = os.environ.get("SENTINEL_SHADOW_MODE", "true").strip().lower() not in ("false", "0", "no")
+
+    return Orchestrator(agents, state, comms_module, pool, shadow_mode=shadow_mode)

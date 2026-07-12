@@ -22,6 +22,38 @@ def render_brief(incident: Incident) -> str:
     return "\n".join(lines)
 
 
+def render_shadow_brief(incident: Incident) -> list[dict]:
+    """Sprint 3 shadow mode (design doc roadmap section 14's DoD): post the
+    brief, but do *not* surface a proposed action or an approve button yet -
+    that's gated on Sprint 4. Feedback buttons let the team mark whether the
+    diagnosis itself was useful, independent of any action.
+    """
+    return [
+        {"type": "section", "text": {"type": "mrkdwn", "text": render_brief(incident)}},
+        {
+            "type": "context",
+            "elements": [{"type": "mrkdwn", "text": "\U0001f576️ shadow mode - diagnosis only, no action proposed"}],
+        },
+        {
+            "type": "actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "\U0001f44d Helpful"},
+                    "action_id": "feedback_up",
+                    "value": incident.id,
+                },
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "\U0001f44e Not helpful"},
+                    "action_id": "feedback_down",
+                    "value": incident.id,
+                },
+            ],
+        },
+    ]
+
+
 def build_approval_blocks(incident: Incident, action: ProposedAction) -> list[dict]:
     """Slack Block Kit payload for the approval message."""
     return [

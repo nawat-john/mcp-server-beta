@@ -1,0 +1,20 @@
+# $ per 1M tokens, keyed by the same model strings used in config/models.yaml -
+# core/agent.py's run() reads this to turn a turn's usage_metadata into
+# cost_usd for telemetry (design doc section 11.1/12).
+#
+# gemini-3.1-flash-lite figures below are a best-effort placeholder based on
+# the flash-lite tier's historical pricing pattern - NOT re-verified against
+# https://ai.google.dev/pricing the way config/models.yaml's rate-limit numbers
+# were confirmed live. Re-check actual published pricing for this model before
+# trusting cost_usd for anything beyond rough relative comparisons.
+models:
+  gemini-3.1-flash-lite:
+    input_per_1m_usd: 0.075
+    output_per_1m_usd: 0.30
+
+# Fallback used if a model string isn't listed above, so telemetry never
+# crashes over a missing price - it just reports 0 and the gap is visible
+# in the cost dashboard instead of taking down the pipeline.
+default:
+  input_per_1m_usd: 0.0
+  output_per_1m_usd: 0.0

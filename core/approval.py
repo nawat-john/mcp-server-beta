@@ -29,6 +29,7 @@ async def request_approval(incident: Incident, action, state: IncidentStore, com
     """
     incident.state = IncidentState.AWAITING_APPROVAL
     await state.save(incident)  # persist before waiting - the process may not survive the wait
+    await telemetry.approval_requested(incident.id, action.tool, action.risk)
 
     await comms.post_approval_request(
         incident_id=incident.id,
@@ -55,7 +56,9 @@ async def on_slack_approve(
 
     action = incident.proposed_actions[action_idx]
     if not rbac.can_approve(user_id, incident.severity, action.risk):
-        await comms.reply_ephemeral(user_id, "you are not authorized to approve an action at this risk level")
+        reason = "not authorized to approve an action at this risk level"
+        await comms.reply_ephemeral(user_id, f"you are {reason}")
+        await telemetry.approval_denied(incident_id, user_id, action.tool, reason)
         return
 
     incident.approved_by = user_id
@@ -63,6 +66,6 @@ async def on_slack_approve(
     await state.save(incident)
 
     _valid_tokens[(incident_id, action.tool)] = datetime.now(timezone.utc) + TOKEN_TTL
-    telemetry.info(incident_id, "approval_granted", user_id=user_id, tool=action.tool)
+    await telemetry.approval_granted(incident_id, user_id, action.tool)
 
     await orchestrator.execute_action(incident, action_idx)

@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+from pathlib import Path
 
+import yaml
 from google import genai
 from google.genai import errors, types
 
@@ -28,6 +31,23 @@ MAX_RATE_LIMIT_RETRIES = 3  # gemini-3.1-flash-lite's free tier is 15 req/min - 
 # see config/models.yaml). Retry 429s instead of failing the specialist outright.
 
 _RETRY_DELAY_RE = re.compile(r"retry in ([\d.]+)s", re.IGNORECASE)
+
+PRICING_PATH = Path(__file__).resolve().parent.parent / "config" / "pricing.yaml"
+_pricing_cache: dict | None = None
+
+
+def _pricing() -> dict:
+    global _pricing_cache
+    if _pricing_cache is None:
+        _pricing_cache = yaml.safe_load(PRICING_PATH.read_text())
+    return _pricing_cache
+
+
+def _cost_usd(model: str, tokens_in: int, tokens_out: int) -> float:
+    prices = _pricing()
+    entry = prices.get("models", {}).get(model, prices["default"])
+    cost = (tokens_in / 1_000_000) * entry["input_per_1m_usd"] + (tokens_out / 1_000_000) * entry["output_per_1m_usd"]
+    return round(cost, 6)
 
 
 async def _generate_with_retry(client: genai.Client, **kwargs):
@@ -73,6 +93,7 @@ class Agent:
         self.client = client
         self.model = model
         self.state = state
+        self._tool_servers: dict[str, str] | None = None  # tool name -> owning server, see _tool_server_map()
 
     async def _tools(self) -> list[dict]:
         """Only the tools in this agent's allow-list - not everything the server exposes."""
@@ -82,6 +103,24 @@ class Agent:
                 if t["name"] in self.cfg.get("allow_tools", []):
                     tools.append(t)
         return tools
+
+    async def _tool_server_map(self) -> dict[str, str]:
+        """Which server owns each allow-listed tool.
+
+        Needed for agents like `followup` (design doc's Sprint 3 US-2 agent)
+        that span more than one MCP server - `_call` used to just grab
+        `self.cfg["servers"][0]`, which is silently wrong for any agent with
+        more than one server. Cached per instance since a server's tool
+        schemas don't change within a process lifetime.
+        """
+        if self._tool_servers is None:
+            mapping: dict[str, str] = {}
+            for server in self.cfg.get("servers", []):
+                for t in await self.pool.list_tools(server):
+                    if t["name"] in self.cfg.get("allow_tools", []):
+                        mapping.setdefault(t["name"], server)
+            self._tool_servers = mapping
+        return self._tool_servers
 
     async def _call(self, tool_name: str, args: dict, incident_id: str):
         # Second gate, independent of what the model was shown: catches a
@@ -100,9 +139,29 @@ class Agent:
                     f"refusing to touch {args['service']} - incident {incident_id} is scoped to {incident.service}"
                 )
 
-        telemetry.log_tool_call(incident_id, self.name, tool_name, args)
-        server = self.cfg["servers"][0]
-        return await self.pool.call(server, tool_name, args)
+        server = (await self._tool_server_map()).get(tool_name)
+        if server is None:
+            raise PermissionError(f"agent {self.name} may not call {tool_name}")
+
+        start = time.monotonic()
+        error: str | None = None
+        result: str = ""
+        try:
+            result = await self.pool.call(server, tool_name, args)
+            return result
+        except Exception as e:  # noqa: BLE001 - re-raised below, just captured for telemetry first
+            error = str(e)
+            raise
+        finally:
+            await telemetry.log_tool_call(
+                incident_id,
+                self.name,
+                tool_name,
+                args,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                result_chars=len(result),
+                error=error,
+            )
 
     async def run(self, prompt: str, incident_id: str) -> str:
         """Bounded tool-use loop. Returns the model's final text response."""
@@ -116,12 +175,26 @@ class Agent:
             config_kwargs["response_mime_type"] = "application/json"
 
         for _ in range(MAX_TURNS):
+            turn_start = time.monotonic()
             response = await _generate_with_retry(
                 self.client,
                 model=self.model,
                 contents=contents,
                 config=types.GenerateContentConfig(**config_kwargs),
             )
+            usage = response.usage_metadata
+            tokens_in = getattr(usage, "prompt_token_count", 0) or 0
+            tokens_out = getattr(usage, "candidates_token_count", 0) or 0
+            await telemetry.log_agent_turn(
+                incident_id,
+                self.name,
+                self.model,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=_cost_usd(self.model, tokens_in, tokens_out),
+                duration_ms=int((time.monotonic() - turn_start) * 1000),
+            )
+
             candidate = response.candidates[0]
             if candidate.content is None or not candidate.content.parts:
                 # e.g. a MAX_TOKENS or safety finish with no actual content - nothing to
@@ -142,7 +215,10 @@ class Agent:
                     response_parts.append(
                         types.Part.from_function_response(name=fc.name, response={"result": str(result)})
                     )
-                except PermissionError as e:
+                except Exception as e:  # noqa: BLE001 - feed *any* tool failure back to the model as a
+                    # retryable function-response error (e.g. a malformed `since` argument), not just
+                    # PermissionError - otherwise one bad argument crashes the whole run() instead of
+                    # letting the model see the error and retry with a corrected call.
                     response_parts.append(
                         types.Part.from_function_response(name=fc.name, response={"error": str(e)})
                     )

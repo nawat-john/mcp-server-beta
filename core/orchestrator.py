@@ -35,21 +35,37 @@ class NoEvidenceError(RuntimeError):
 
 
 class Orchestrator:
-    def __init__(self, agents: dict[str, Agent], state: IncidentStore, comms, pool: MCPPool):
+    def __init__(
+        self,
+        agents: dict[str, Agent],
+        state: IncidentStore,
+        comms,
+        pool: MCPPool,
+        *,
+        shadow_mode: bool = True,
+    ):
         self.agents = agents
         self.state = state
         self.comms = comms
         self.pool = pool
+        # Sprint 3 DoD (design doc roadmap section 14): brief posted, no
+        # action proposed or approved. Flipping this off is Sprint 4's entire
+        # job - see investigate()'s branch below.
+        self.shadow_mode = shadow_mode
 
     async def close(self) -> None:
         """Every MCP session the pool opened is a live streamable-http connection -
         call this when you're done with the orchestrator (see core/cli.py,
-        api/main.py's shutdown handler, evals/run_eval.py) or they leak.
+        api/main.py's shutdown handler, evals/run_eval.py) or they leak. Also
+        closes the Postgres pools core/state.py and core/telemetry.py open.
         """
         await self.pool.close()
+        await self.state.close()
+        await telemetry.close()
 
     async def fan_out(self, incident: Incident, targets: list[str]) -> list:
         """Ask every target specialist at once - total time is the slowest one, not the sum."""
+        await telemetry.fanout_start(incident.id, targets)
 
         async def ask(name: str):
             agent = self.agents[name]
@@ -58,16 +74,20 @@ class Orchestrator:
                 raw = await asyncio.wait_for(
                     agent.run(prompt, incident_id=incident.id), timeout=FANOUT_TIMEOUT_S
                 )
-                return specialists.parse_evidence(name, raw)
+                evidence = specialists.parse_evidence(name, raw)
+                await telemetry.evidence_parsed(incident.id, name, evidence.confidence)
+                return evidence
             except asyncio.TimeoutError:
-                telemetry.warn(incident.id, f"{name} timed out")
+                await telemetry.warn(incident.id, f"{name} timed out")
                 return None
             except Exception as e:  # noqa: BLE001 - one specialist failing must not sink fan-out
-                telemetry.error(incident.id, f"{name} failed: {e}")
+                await telemetry.error(incident.id, f"{name} failed: {e}")
                 return None
 
         results = await asyncio.gather(*[ask(t) for t in targets])
         evidence = [e for e in results if e is not None]
+        succeeded = [e.agent for e in evidence]
+        await telemetry.fanout_end(incident.id, succeeded, [t for t in targets if t not in succeeded])
         if not evidence:
             raise NoEvidenceError("every specialist failed - hand off to a human")
         return evidence
@@ -79,9 +99,10 @@ class Orchestrator:
         try:
             severity, targets = triage_prompts.parse(raw)
             incident.severity = severity
+            await telemetry.triage_decision(incident.id, severity, targets)
             return targets
         except Exception:
-            telemetry.warn(incident.id, "triage output didn't parse, falling back to all specialists")
+            await telemetry.warn(incident.id, "triage output didn't parse, falling back to all specialists")
             return list(specialists.QUESTIONS)
 
     async def diagnose(self, incident: Incident) -> Incident:
@@ -93,6 +114,7 @@ class Orchestrator:
             )
             incident.hypotheses, incident.proposed_actions = synthesizer_prompts.parse(raw)
             incident.evidence = evidence
+            await telemetry.hypothesis_ranked(incident.id, incident.hypotheses)
 
             if round_num == MAX_REFLECTION_ROUNDS:
                 break  # cap reflection rounds so this can't loop forever
@@ -101,7 +123,9 @@ class Orchestrator:
                 reviewer_prompts.build_prompt(incident.hypotheses, evidence), incident_id=incident.id
             )
             verdict = reviewer_prompts.parse(raw_review)
-            telemetry.info(incident.id, "reflection_verdict", **verdict)
+            await telemetry.reflection_verdict(
+                incident.id, verdict["verdict"], verdict.get("reasoning", ""), verdict.get("missing_from", [])
+            )
 
             if verdict["verdict"] == "APPROVED":
                 break
@@ -119,9 +143,11 @@ class Orchestrator:
 
         # dry-run first, always - see config/agents.yaml and mcp_servers/ops_server.py
         dry = await action_agent._call(action.tool, {**action.args, "dry_run": True}, incident.id)
+        await telemetry.action_dryrun(incident.id, action.tool, str(dry))
         await self.comms.post_incident_update(incident.id, f"dry-run: {dry}")
 
         result = await action_agent._call(action.tool, {**action.args, "dry_run": False}, incident.id)
+        await telemetry.action_executed(incident.id, action.tool, str(result))
         await self.comms.post_incident_update(incident.id, f"done: {result}")
 
         incident.state = IncidentState.VERIFYING
@@ -132,7 +158,7 @@ class Orchestrator:
             f"has the original symptom ({incident.summary}) improved since {action.tool} ran?",
             incident_id=incident.id,
         )
-        telemetry.info(incident.id, "verification_result", result=check)
+        await telemetry.verification_result(incident.id, check)
         incident.state = IncidentState.RESOLVED
         await self.state.save(incident)
 
@@ -145,6 +171,9 @@ class Orchestrator:
         case's `frozen_at` instead, so specialists reason in that incident's
         actual timeframe rather than guessing relative-time tool args off
         today's date (see agents/specialists.py's incident_time).
+
+        `dry=True` (CLI, evals) skips all Slack contact - this is what lets
+        `sentinel investigate` and the eval suite run without mcp-slack up.
         """
         incident = Incident(
             id=f"inc-{uuid.uuid4().hex[:12]}",
@@ -158,12 +187,24 @@ class Orchestrator:
 
         targets = await self.triage(incident)
         incident.state = IncidentState.INVESTIGATING
+
+        if not dry:
+            # Thread first, evidence second - every later Slack post (brief,
+            # dry-run/action updates, follow-up replies) targets this thread.
+            # "" (no SLACK_BOT_TOKEN configured) must stay None, not a fake ts.
+            thread_ts = await self.comms.create_incident_thread(incident.summary, incident.severity)
+            incident.slack_thread_ts = thread_ts or None
         await self.state.save(incident)
 
         incident.evidence = await self.fan_out(incident, targets)
         incident = await self.diagnose(incident)
 
-        if incident.proposed_actions and not dry:
-            await approval.request_approval(incident, incident.proposed_actions[0], self.state, self.comms)
+        if not dry:
+            if self.shadow_mode:
+                # Sprint 3 DoD: post the brief, collect 👍/👎, stop - no
+                # action proposed or approved (design doc roadmap section 14).
+                await self.comms.post_shadow_brief(incident)
+            elif incident.proposed_actions:
+                await approval.request_approval(incident, incident.proposed_actions[0], self.state, self.comms)
 
         return incident
